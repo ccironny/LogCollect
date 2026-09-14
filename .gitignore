@@ -1,0 +1,6 @@
+# Built single-file bundle
+dist/
+
+# Collected output, in case anyone runs the tool from the repository
+*.zip
+LogCollect-*/

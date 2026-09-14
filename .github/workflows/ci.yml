@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+jobs:
+  test:
+    name: Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run test suite
+        shell: pwsh
+        run: ./tests/Invoke-Tests.ps1
+
+      - name: Build standalone bundle
+        shell: pwsh
+        run: ./tools/Build-Standalone.ps1
+
+      - name: Standalone bundle is runnable
+        shell: pwsh
+        run: ./dist/Collect-Logs.ps1 -ListCollectors
+
+  analyze:
+    name: PSScriptAnalyzer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install PSScriptAnalyzer
+        shell: pwsh
+        run: Install-Module PSScriptAnalyzer -Force -Scope CurrentUser -ErrorAction Stop
+
+      - name: Analyze
+        shell: pwsh
+        run: |
+          $results = Invoke-ScriptAnalyzer -Path ./src, ./tools, ./tests -Recurse -Severity Error, Warning
+          if ($results) {
+            $results | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+          }
+          $errors = @($results | Where-Object { $_.Severity -eq 'Error' })
+          if ($errors.Count -gt 0) {
+            throw "PSScriptAnalyzer reported $($errors.Count) error(s)."
+          }
+          Write-Host "No analyzer errors."
+
+  collect:
+    name: Smoke test on a real Windows machine
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The runner is a real Windows install, so this exercises the collectors
+      # against real event logs, services and registry rather than fixtures.
+      - name: Collect a small bundle
+        shell: pwsh
+        run: |
+          ./src/Collect-Logs.ps1 -System -Network -Software -Processes -Storage `
+            -Days 1 -Redact -OutputPath ${{ runner.temp }}/bundle -Name ci-smoke
+          $zip = Join-Path '${{ runner.temp }}/bundle' 'ci-smoke.zip'
+          if (-not (Test-Path $zip)) { throw 'No archive was produced.' }
+          Write-Host ('Archive size: {0:N0} bytes' -f (Get-Item $zip).Length)
+
+      - name: Check the bundle describes itself
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Join-Path '${{ runner.temp }}/bundle' 'ci-smoke.zip'))
+          try {
+            $names = $zip.Entries.FullName
+            foreach ($required in 'SUMMARY.txt', 'manifest.json', 'collection.log') {
+              if ($names -notcontains $required) { throw "Bundle is missing $required" }
+            }
+            Write-Host ('Bundle contains {0} entries.' -f $names.Count)
+          }
+          finally { $zip.Dispose() }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-smoke-bundle
+          path: ${{ runner.temp }}/bundle/ci-smoke.zip
+          retention-days: 7
