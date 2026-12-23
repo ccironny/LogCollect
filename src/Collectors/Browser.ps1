@@ -223,7 +223,9 @@ function Invoke-ChromiumProfileCollection {
         }
     }
 
-    $extensions = Get-ChromiumExtensionInventory -ProfilePath $ProfilePath
+    # The @() matters: in Windows PowerShell 5.1 a lone object has no Count, so
+    # a profile with exactly one extension would be skipped.
+    $extensions = @(Get-ChromiumExtensionInventory -ProfilePath $ProfilePath)
     if ($extensions.Count -gt 0) {
         $csv = Join-Path $Destination 'extensions.csv'
         if (-not $Context.DryRun) {

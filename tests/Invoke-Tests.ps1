@@ -203,7 +203,7 @@ Describe-Group 'Browser extension inventory' {
     '{"appName":{"message":"Test Extension"},"appDesc":{"message":"Does testing"}}' |
         Set-Content -LiteralPath (Join-Path $extensionRoot '_locales\en\messages.json')
 
-    $inventory = Get-ChromiumExtensionInventory -ProfilePath (Join-Path $script:TestRoot 'profile')
+    $inventory = @(Get-ChromiumExtensionInventory -ProfilePath (Join-Path $script:TestRoot 'profile'))
 
     Test-Case 'finds the extension'                  { Assert-Equal 1 $inventory.Count }
     Test-Case 'resolves the localised name'          { Assert-Equal 'Test Extension' $inventory[0].Name }
@@ -374,6 +374,11 @@ Describe-Group 'Browser collection never captures credential material' {
     '{"profile":{"name":"Work"},"account_info":[{"email":"ACCOUNT-MARKER@example.com"}]}' |
         Set-Content -LiteralPath (Join-Path $profile 'Preferences')
 
+    # Exactly one extension, the case that Windows PowerShell 5.1 used to drop.
+    $extension = Join-Path $profile 'Extensions\aaaabbbbccccddddeeeeffffgggghhhh\1.0_0'
+    $null = New-Item -ItemType Directory -Path $extension -Force
+    '{"name":"Only Extension","version":"1.0","manifest_version":3}' | Set-Content -LiteralPath (Join-Path $extension 'manifest.json')
+
     $firefoxProfile = Join-Path $fixture 'Roaming\Mozilla\Firefox\Profiles\test.default'
     $null = New-Item -ItemType Directory -Path $firefoxProfile -Force
     'FFPASSWORD-MARKER' | Set-Content -LiteralPath (Join-Path $firefoxProfile 'logins.json')
@@ -425,6 +430,7 @@ Describe-Group 'Browser collection never captures credential material' {
 
     Test-Case 'still collects the useful configuration' {
         Assert-Match $bundle 'variations_country'
+        Assert-Match $bundle 'Only Extension'
         Assert-Match $bundle 'network\.proxy\.type'
     }
 
