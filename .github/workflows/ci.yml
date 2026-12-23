@@ -20,6 +20,13 @@ jobs:
         shell: pwsh
         run: ./tests/Invoke-Tests.ps1
 
+      # Windows PowerShell 5.1 is what a stock machine has, and it differs
+      # enough from 7 to need its own run.
+      - name: Run test suite (Windows PowerShell 5.1)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./tests/Invoke-Tests.ps1
+
       - name: Build standalone bundle
         shell: pwsh
         run: ./tools/Build-Standalone.ps1
@@ -89,4 +96,31 @@ jobs:
         with:
           name: ci-smoke-bundle
           path: ${{ runner.temp }}/bundle/ci-smoke.zip
+          retention-days: 7
+
+  staged-breakage:
+    name: Find a staged breakage (${{ matrix.shell }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build standalone bundle
+        shell: pwsh
+        run: ./tools/Build-Standalone.ps1
+
+      - name: Break the machine and find the cause
+        run: ./tests/Invoke-StagedBreakage.ps1 -ScriptPath ./dist/Find-WhatChanged.ps1 -OutputPath ${{ runner.temp }}/changed
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staged-breakage-${{ matrix.shell }}
+          path: ${{ runner.temp }}/changed
           retention-days: 7

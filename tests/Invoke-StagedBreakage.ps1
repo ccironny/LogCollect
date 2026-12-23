@@ -1,0 +1,110 @@
+<#
+.SYNOPSIS
+    Breaks a throwaway Windows machine on purpose and checks that
+    Find-WhatChanged names the cause.
+
+.DESCRIPTION
+    Installs a small program that crashes, runs it, and expects the tool to
+    blame that program. Everything between the crash and the answer is real:
+    Windows writes the crash record and the service record itself.
+
+    This installs a service, writes to the registry and turns off the crash
+    dialog, so it only runs on a CI machine unless -Force is given.
+
+.PARAMETER ScriptPath
+    The Find-WhatChanged.ps1 to test.
+
+.PARAMETER OutputPath
+    Where to leave the report and the timeline.
+#>
+
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$ScriptPath,
+    [Parameter(Mandatory)][string]$OutputPath,
+    [switch]$Force
+)
+
+$ErrorActionPreference = 'Stop'
+
+if ($env:GITHUB_ACTIONS -ne 'true' -and -not $Force) {
+    throw 'This changes the machine it runs on. Use a throwaway machine and pass -Force.'
+}
+
+$folder    = Join-Path $env:ProgramFiles 'LedgerDemo'
+$program   = Join-Path $folder 'LedgerDemo.exe'
+$uninstall = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LedgerDemo'
+$service   = 'LedgerDemoSync'
+$reporting = 'HKCU:\SOFTWARE\Microsoft\Windows\Windows Error Reporting'
+
+# A null write, so Windows records an ordinary access violation. The error mode
+# is reset first because a CI runner starts its children with crash reporting off.
+$source = @'
+using System;
+using System.Runtime.InteropServices;
+static class Program {
+    [DllImport("kernel32.dll")] static extern uint SetErrorMode(uint mode);
+    [DllImport("kernel32.dll", EntryPoint = "RtlZeroMemory")] static extern void Zero(IntPtr target, IntPtr length);
+    static void Main() { SetErrorMode(0); Zero(IntPtr.Zero, new IntPtr(64)); }
+}
+'@
+
+try {
+    # --- the change ---
+    $null = New-Item -ItemType Directory -Path $folder, $OutputPath -Force
+    $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    $sourceFile = Join-Path $env:TEMP 'LedgerDemo.cs'
+    Set-Content -LiteralPath $sourceFile -Value $source -Encoding ASCII
+    & $compiler /nologo "/out:$program" $sourceFile
+    if ($LASTEXITCODE -ne 0) { throw 'The demo program did not compile.' }
+
+    $null = New-Item -Path $uninstall -Force
+    Set-ItemProperty -LiteralPath $uninstall -Name DisplayName     -Value 'Ledger Demo'
+    Set-ItemProperty -LiteralPath $uninstall -Name DisplayVersion  -Value '2.0'
+    Set-ItemProperty -LiteralPath $uninstall -Name Publisher       -Value 'Contoso'
+    Set-ItemProperty -LiteralPath $uninstall -Name InstallLocation -Value $folder
+    Set-ItemProperty -LiteralPath $uninstall -Name InstallDate     -Value (Get-Date -Format 'yyyyMMdd')
+    $null = New-Service -Name $service -BinaryPathName ('"{0}" -service' -f $program) -StartupType Manual
+
+    # --- the breakage ---
+    $null = New-Item -Path $reporting -Force
+    Set-ItemProperty -LiteralPath $reporting -Name DontShowUI -Value 1 -Type DWord
+    $started = Get-Date
+    foreach ($run in 1..2) { Start-Process -FilePath $program -WindowStyle Hidden -Wait }
+
+    # The record is written by a separate process a moment after the crash.
+    $deadline = (Get-Date).AddSeconds(60)
+    do {
+        Start-Sleep -Seconds 2
+        $logged = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error'; Id = 1000; StartTime = $started } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Properties[0].Value -eq 'LedgerDemo.exe' })
+    } until ($logged.Count -ge 1 -or (Get-Date) -gt $deadline)
+    if (-not $logged.Count) { throw 'Windows did not record the crash, so there is nothing to test.' }
+
+    # --- the answer ---
+    # Once with no hints at all, which is how most people will run it.
+    $open = & $ScriptPath -Days 30 -OutputPath $OutputPath -SaveTimeline (Join-Path $OutputPath 'timeline.json') -PassThru
+    $result = & $ScriptPath -Days 30 -App LedgerDemo -OutputPath $OutputPath -PassThru -Quiet
+
+    Write-Host ''
+    Write-Host ('PowerShell {0}. Without a hint: {1}' -f $PSVersionTable.PSVersion, $open.Headline)
+    Write-Host ('With -App LedgerDemo: {0}' -f $result.Headline)
+    foreach ($entry in $open.Timeline.Coverage) {
+        Write-Host ('  {0,-55} {1,-12} {2,4}  {3}' -f $entry.Name, $entry.Status, $entry.Found, $entry.Note)
+    }
+
+    $problems = @()
+    if ($result.Verdict -ne 'High')                          { $problems += ('expected high confidence, got {0}' -f $result.Verdict) }
+    if (-not $result.Suspects.Count)                         { $problems += 'no suspects at all' }
+    elseif ($result.Suspects[0].Change.Title -notlike 'Ledger*Demo*') { $problems += ('blamed {0}' -f $result.Suspects[0].Change.Title) }
+    if (-not @($result.Changes | Where-Object { $_.Title -eq $service }).Count) { $problems += 'the new service was not noticed' }
+    $blocked = @($open.Timeline.Coverage | Where-Object { $_.Status -eq 'Unavailable' })
+    if ($blocked.Count) { $problems += ('could not read: {0}' -f (($blocked | ForEach-Object { $_.Name }) -join ', ')) }
+    if ($problems.Count) { throw ('Staged breakage failed: {0}' -f ($problems -join '; ')) }
+    Write-Host 'The staged breakage was found and blamed on the right program.' -ForegroundColor Green
+}
+finally {
+    if (Get-Service -Name $service -ErrorAction SilentlyContinue) { $null = & sc.exe delete $service }
+    Remove-Item -LiteralPath $uninstall -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+}

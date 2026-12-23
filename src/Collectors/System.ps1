@@ -64,6 +64,12 @@ function Invoke-SystemCollector {
             Select-Object DeviceName, Manufacturer, DriverVersion, DriverDate, IsSigned, InfName
     } | Out-Null
 
+    # The only dated record of driver packages that goes back further than the
+    # event logs. Windows rotates it, hence the wildcard.
+    Copy-CollectTree -Context $Context -Path (Join-Path $env:SystemRoot 'INF') `
+        -DestinationDirectory (Join-Path $out 'DriverInstallLog') -Include @('setupapi.dev*.log') `
+        -MaxFiles 4 -Note 'driver package install history' | Out-Null
+
     Invoke-CollectCommand -Context $Context -Directory $out -Name 'problem-devices' -As Csv -Script {
         Get-PnpDevice -ErrorAction Stop |
             Where-Object { $_.Status -ne 'OK' } |

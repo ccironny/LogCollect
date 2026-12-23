@@ -85,6 +85,9 @@ foreach ($library in @('Common.ps1', 'Redaction.ps1', 'Archive.ps1')) {
 foreach ($collector in (Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'Collectors') -Filter '*.ps1')) {
     . $collector.FullName
 }
+foreach ($part in (Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'Changes') -Filter '*.ps1')) {
+    . $part.FullName
+}
 
 $script:TestRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('logcollect-tests-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 $null = New-Item -ItemType Directory -Path $script:TestRoot -Force
@@ -442,6 +445,8 @@ Describe-Group 'Browser collection never captures credential material' {
 }
 
 # ---------------------------------------------------------------------------
+
+. (Join-Path $PSScriptRoot 'WhatChanged.Tests.ps1')
 
 Remove-Item -LiteralPath $script:TestRoot -Recurse -Force -ErrorAction SilentlyContinue
 
