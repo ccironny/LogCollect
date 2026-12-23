@@ -61,7 +61,7 @@ function Get-ProblemSentence {
         return 'No crashes, blue screens, forced restarts or hardware errors were found. If something is wrong, run this again with -When and the date it started.'
     }
 
-    $text = if ($problem.StartSource -eq 'User') {
+    $text = -join @(if ($problem.StartSource -eq 'User') {
         $day = Format-Moment $problem.Start -DayOnly:($problem.Start.TimeOfDay.TotalSeconds -eq 0)
         if ($problem.Count) { 'You said it started on {0}. Closest match in the logs: {1}, logged {2}.' -f $day, $problem.Title, (Format-Count $problem.Groups[0].Count) }
         else                { 'You said it started on {0}. Windows logged no crash or error to match, so this goes on timing only.' -f $day }
@@ -69,7 +69,11 @@ function Get-ProblemSentence {
     else {
         '{0}, logged {1}. First seen {2}, most recently {3}.' -f $problem.Title, (Format-Count $problem.Groups[0].Count),
             (Format-Moment $problem.Groups[0].First), (Format-Moment $problem.Groups[0].Last)
-    }
+        $sign = @($problem.Groups | Sort-Object First)[0]
+        if ($sign.Key -ne $problem.Groups[0].Key) {
+            ' The first sign of trouble was on {0}: {1}.' -f (Format-Moment $sign.First), $sign.Title
+        }
+    })
 
     if ($problem.Earlier) {
         $text += ' Windows had already logged this on {0}, before the date you gave, so it may have started earlier than you noticed.' -f (Format-Moment $problem.Earlier)

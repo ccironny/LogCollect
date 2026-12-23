@@ -166,9 +166,14 @@ function Get-MachineTimeline {
             try {
                 foreach ($record in @(Read-EventRecord -Query $query -Since $since)) {
                     if (-not $record) { continue }
-                    $target    = if ($query.Type -eq 'Change') { $changes } else { $symptoms }
-                    $converted = if ($query.Type -eq 'Change') { ConvertFrom-ChangeEvent -Record $record } else { ConvertFrom-SymptomEvent -Record $record }
-                    foreach ($item in @($converted)) { if ($item) { $null = $target.Add($item); $found++ } }
+                    # Add to each list by name. "$target = if (...) { $changes }"
+                    # would unroll the list, and an empty one becomes $null.
+                    if ($query.Type -eq 'Change') {
+                        foreach ($item in @(ConvertFrom-ChangeEvent -Record $record))  { if ($item) { $null = $changes.Add($item); $found++ } }
+                    }
+                    else {
+                        foreach ($item in @(ConvertFrom-SymptomEvent -Record $record)) { if ($item) { $null = $symptoms.Add($item); $found++ } }
+                    }
                 }
             }
             catch { $notes += ('{0}: {1}' -f $query.Provider, $_.Exception.Message) }

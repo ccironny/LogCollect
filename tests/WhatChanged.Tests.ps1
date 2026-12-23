@@ -241,7 +241,7 @@ Describe-Group 'WhatChanged: ten invented breakages' {
 Describe-Group 'WhatChanged: report, saving and redaction' {
     $timeline = New-TestTimeline -Changes @(
         New-ChangeRecord -Time (At 3) -Kind AppInstalled -Title '<script>alert(1)</script> Ledger' -Path 'C:\Users\jsmith\AppData\Local\Ledger' -Version '2.0' -Source 'test'
-        New-ChangeRecord -Time (At 4).Date -Kind AppInstalled -Title 'Other' -Source 'test' -Precision Day
+        New-ChangeRecord -Time (At 4).Date -Kind AppInstalled -Title 'Mail sync for anna@contoso.com' -Source 'test' -Precision Day
     ) -Symptoms @((New-TestCrash (At 2) 'ledger.exe' 'ntdll.dll' 'C:\Users\jsmith\AppData\Local\Ledger\ledger.exe')) -Boots @((At 2.5))
 
     Test-Case 'escapes names that contain markup' {
@@ -264,10 +264,14 @@ Describe-Group 'WhatChanged: report, saving and redaction' {
     Test-Case 'the command removes names and still finds the cause' {
         $saved = Join-Path $script:TestRoot 'to-redact.json'
         Export-Timeline -Timeline $timeline -Path $saved
-        $result = & (Join-Path $sourceRoot 'Find-WhatChanged.ps1') -FromTimeline $saved -Redact -OutputPath $script:TestRoot -Quiet -PassThru
+        $scrubbed = Join-Path $script:TestRoot 'redacted.json'
+        $result = & (Join-Path $sourceRoot 'Find-WhatChanged.ps1') -FromTimeline $saved -Redact -SaveTimeline $scrubbed `
+            -OutputPath $script:TestRoot -Quiet -PassThru
         $page = Get-Content -LiteralPath $result.ReportPath -Raw
-        Assert-NotMatch $page 'jsmith'
-        Assert-NotMatch $page 'WKSTN-0142'
+        Assert-Match $page 'Mail sync for &lt;EMAIL&gt;'
+        foreach ($text in @($page, (Get-Content -LiteralPath $scrubbed -Raw))) {
+            Assert-NotMatch $text 'jsmith|anna@contoso|WKSTN-0142'
+        }
         Assert-Equal 'High' $result.Verdict
     }
     Test-Case 'reports a source that could not be read' {
