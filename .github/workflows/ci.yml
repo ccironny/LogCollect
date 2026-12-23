@@ -41,7 +41,10 @@ jobs:
       - name: Analyze
         shell: pwsh
         run: |
-          $results = Invoke-ScriptAnalyzer -Path ./src, ./tools, ./tests -Recurse -Severity Error, Warning
+          # -Path takes a single string, so each folder needs its own call.
+          $results = foreach ($path in './src', './tools', './tests') {
+            Invoke-ScriptAnalyzer -Path $path -Recurse -Severity Error, Warning -ErrorAction Stop
+          }
           if ($results) {
             $results | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
           }

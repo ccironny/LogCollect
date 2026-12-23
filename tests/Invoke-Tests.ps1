@@ -134,7 +134,8 @@ Describe-Group 'Test-NamePattern' {
 }
 
 Describe-Group 'Redaction' {
-    $rules = New-RedactionRuleSet -UserName 'jsmith' -ComputerName 'WKSTN-0142' -UserDomain 'CONTOSO' -IncludeIPAddresses
+    $identity = @{ UserName = 'jsmith'; ComputerName = 'WKSTN-0142'; UserDomain = 'CONTOSO' }
+    $rules = New-RedactionRuleSet @identity -IncludeIPAddresses
 
     Test-Case 'replaces the user segment of a profile path' {
         Assert-Equal 'C:\Users\<USER>\Desktop' (Invoke-Redaction -Text 'C:\Users\jsmith\Desktop' -RuleSet $rules)
@@ -161,7 +162,7 @@ Describe-Group 'Redaction' {
         Assert-Match (Invoke-Redaction -Text 'peer 10.20.30.40' -RuleSet $rules) '<IPV4>'
     }
     Test-Case 'leaves IPv4 alone by default' {
-        $defaults = New-RedactionRuleSet -UserName 'jsmith' -ComputerName 'WKSTN-0142' -UserDomain 'CONTOSO'
+        $defaults = New-RedactionRuleSet @identity
         Assert-Match (Invoke-Redaction -Text 'peer 10.20.30.40' -RuleSet $defaults) '10\.20\.30\.40'
     }
     Test-Case 'leaves ordinary text untouched' {
@@ -169,7 +170,8 @@ Describe-Group 'Redaction' {
         Assert-Equal $text (Invoke-Redaction -Text $text -RuleSet $rules)
     }
     Test-Case 'ignores names too short to be distinctive' {
-        $short = New-RedactionRuleSet -UserName 'jo' -ComputerName 'pc' -UserDomain 'wg'
+        $shortNames = @{ UserName = 'jo'; ComputerName = 'pc'; UserDomain = 'wg' }
+        $short = New-RedactionRuleSet @shortNames
         Assert-False ($short | Where-Object { $_.Name -eq 'user-name' }) 'a two-letter user name would match everywhere'
     }
 }
