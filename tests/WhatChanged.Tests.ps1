@@ -61,6 +61,12 @@ Describe-Group 'WhatChanged: reading changes' {
         Assert-Equal 'NVIDIA display driver' $change.Title
         Assert-Equal 'Display' $change.DeviceClass
     }
+    Test-Case 'reports a plugged-in device but not the ones Windows adds itself' {
+        $fields = @{ DriverProvider = 'Microsoft'; ClassGuid = '{36fc9e60-c465-11cf-8056-444553540000}'; DeviceUpdated = 'false'; DeviceInstanceId = 'USB\VID_046D&PID_C52B\5' }
+        Assert-Equal 'DeviceAdded' (ConvertFrom-ChangeEvent -Record (New-TestRecord 'Microsoft-Windows-Kernel-PnP' 400 -Fields $fields)).Kind
+        $fields.DeviceInstanceId = 'ACPI\VMBUS\0'
+        Assert-True ($null -eq (ConvertFrom-ChangeEvent -Record (New-TestRecord 'Microsoft-Windows-Kernel-PnP' 400 -Fields $fields)))
+    }
     Test-Case 'classifies Windows Update titles' {
         $cases = [ordered]@{
             'NVIDIA - Display - 32.0.15.6094'                                                          = 'Driver'
@@ -146,11 +152,46 @@ Describe-Group 'WhatChanged: merging and matching' {
         Assert-Equal 'NVIDIA drivers (display, audio)' $merged[0].Title
         Assert-Equal 3 $merged[0].Sources.Count
     }
+    Test-Case 'treats a driver package and its service as one change' {
+        $merged = @(Merge-ChangeRecord -Change @(
+            New-ChangeRecord -Time (At 5) -Kind KernelService -Title 'mlx5' -Vendor 'Mellanox' -Path 'C:\x\mlx5.sys' -Source 'a'
+            New-ChangeRecord -Time (At 5 0.1) -Kind Driver -Title 'Mellanox Technologies network driver' -Vendor 'Mellanox Technologies Ltd.' -DeviceClass Network -Source 'b'
+        ))
+        Assert-Equal 1 $merged.Count
+        Assert-Equal 'Mellanox Technologies network driver' $merged[0].Title
+        Assert-Equal 'Driver' $merged[0].Kind
+    }
+    Test-Case 'reads every way Windows writes a driver path' {
+        foreach ($text in @('\SystemRoot\System32\drivers\a.sys', 'System32\drivers\a.sys', '%SystemRoot%\System32\drivers\a.sys', '\??\C:\Windows\System32\drivers\a.sys', '"C:\Windows\System32\drivers\a.sys"')) {
+            Assert-Equal 'C:\Windows\System32\drivers\a.sys' (Resolve-DriverPath -Path $text -SystemRoot 'C:\Windows') $text
+        }
+    }
     Test-Case 'keeps different vendors apart' {
         Assert-Equal 2 @(Merge-ChangeRecord -Change @(
             New-ChangeRecord -Time (At 5) -Kind Driver -Title 'a' -Vendor 'NVIDIA' -Source 'a'
             New-ChangeRecord -Time (At 5) -Kind Driver -Title 'b' -Vendor 'Intel' -Source 'a'
         )).Count
+    }
+    Test-Case 'treats a program and its own service as one change' {
+        $merged = @(Merge-ChangeRecord -Change @(
+            New-ChangeRecord -Time (At 5).Date -Kind AppInstalled -Title 'Ledger' -Path 'C:\Program Files\Ledger\' -Source 'a' -Precision Day
+            New-ChangeRecord -Time (At 5) -Kind Service -Title 'LedgerSync' -Path '"C:\Program Files\Ledger\sync.exe" -k' -Source 'b'
+            New-ChangeRecord -Time (At 5) -Kind Service -Title 'Unrelated' -Path 'C:\Program Files\LedgerTwo\x.exe' -Source 'b'
+        ))
+        Assert-Equal 2 $merged.Count
+        $ledger = @($merged | Where-Object { $_.Title -eq 'Ledger' })[0]
+        Assert-Equal 'Exact' $ledger.Precision
+        Assert-Equal (At 5) $ledger.Time
+    }
+    Test-Case 'does not treat a shared folder as belonging to one program' {
+        foreach ($shared in @('C:\', 'C:\Windows', 'C:\Windows\System32', 'C:\Program Files', 'C:\Program Files (x86)\')) {
+            Assert-Equal '' (Get-ChangeFolder -Change ([pscustomobject]@{ Path = $shared })) $shared
+        }
+    }
+    Test-Case 'a crash outranks a stream of device warnings' {
+        $noise = 1..9 | ForEach-Object { ConvertFrom-SymptomEvent -Record (New-TestRecord 'Microsoft-Windows-Kernel-PnP' 411 (At $_) -Fields @{ DeviceInstanceId = 'VMBUS\1' }) }
+        $result = Resolve-Diagnosis -Timeline (New-TestTimeline -Symptoms (@($noise) + @((New-TestCrash (At 2) 'ledger.exe'), (New-TestCrash (At 1) 'ledger.exe'))))
+        Assert-Equal 'AppCrash' $result.Problem.Kind
     }
     Test-Case 'matches a program file to its product' {
         Assert-True  (Test-NameMatch 'Discord.exe' 'Discord')

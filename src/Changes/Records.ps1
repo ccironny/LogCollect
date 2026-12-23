@@ -114,7 +114,7 @@ function New-ChangeRecord {
     [pscustomobject]@{
         Time        = $Time
         Kind        = $Kind
-        Title       = $Title.Trim()
+        Title       = ($Title -replace '\s+', ' ').Trim()
         Version     = $Version.Trim()
         Vendor      = $Vendor.Trim()
         DeviceClass = $DeviceClass
@@ -145,7 +145,7 @@ function New-SymptomRecord {
         Time   = $Time
         Kind   = $Kind
         Key    = '{0}:{1}' -f $Kind, $Key.ToLowerInvariant()
-        Title  = $Title.Trim()
+        Title  = ($Title -replace '\s+', ' ').Trim()
         App    = $App
         Path   = $Path
         Module = $Module
@@ -231,6 +231,20 @@ function ConvertTo-BugCheckCode {
     return [int]($value -band 0xFFFFFFF)
 }
 
+function Resolve-DriverPath {
+    <#
+        .SYNOPSIS
+        Turns the path forms used for driver services into an ordinary path.
+    #>
+    [CmdletBinding()]
+    param([string]$Path, [Parameter(Mandatory)][string]$SystemRoot)
+
+    $text = $Path.Trim().Trim('"') -replace '^\\\?\?\\', ''
+    if ($text -match '^(?:\\SystemRoot\\|%SystemRoot%\\)(.+)$') { return ('{0}\{1}' -f $SystemRoot.TrimEnd('\'), $Matches[1]) }
+    if ($text -match '^system32\\')                              { return ('{0}\{1}' -f $SystemRoot.TrimEnd('\'), $text) }
+    return $text
+}
+
 function Get-RecordValue {
     [CmdletBinding()]
     param($Record, [int]$Index)
@@ -307,9 +321,11 @@ function ConvertFrom-ChangeEvent {
             $isInbox  = (Get-RecordField $Record 'DriverInbox') -eq 'true' -or (Get-VendorKey $provider) -eq 'microsoft'
 
             if ($isInbox) {
-                # A new device on a driver Windows already had. An inbox driver
-                # being re-applied to an old device is not worth reporting.
+                # A new device on a driver Windows already had. Only things a
+                # person plugs in or pairs count: Windows also "adds" dozens of
+                # internal and virtual devices that nobody could act on.
                 if ($isUpdate -or -not $class) { return }
+                if ((Get-RecordField $Record 'DeviceInstanceId') -notmatch '^(USB|USBSTOR|BTHENUM|BTHLE)\\') { return }
                 New-ChangeRecord -Time $Record.Time -Kind DeviceAdded -Title ('{0} device connected' -f $class) `
                     -DeviceClass $class -Vendor $provider -Path (Get-RecordField $Record 'DeviceInstanceId') -Source 'Device log'
                 return

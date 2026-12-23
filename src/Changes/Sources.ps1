@@ -76,6 +76,29 @@ function Read-EventRecord {
     }
 }
 
+function Add-DriverVendor {
+    <#
+        .SYNOPSIS
+        Looks up who made a newly registered driver, and drops Windows' own.
+
+        .DESCRIPTION
+        Windows registers its built-in drivers the first time they are needed,
+        in the same log and the same folder as third-party ones. The file's own
+        version details are what tells them apart.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory, ValueFromPipeline)]$Change)
+
+    process {
+        if ($Change.Kind -ne 'KernelService') { return $Change }
+        $path = Resolve-DriverPath -Path $Change.Path -SystemRoot $env:SystemRoot
+        try { $Change.Vendor = [string](Get-Item -LiteralPath $path -ErrorAction Stop).VersionInfo.CompanyName }
+        catch { return $Change }   # gone or unreadable: keep it, without a vendor
+        if ((Get-VendorKey $Change.Vendor) -eq 'microsoft') { return }
+        return $Change
+    }
+}
+
 function Read-UpdateHistory {
     [CmdletBinding()]
     param([Parameter(Mandatory)][datetime]$Since)
@@ -169,7 +192,7 @@ function Get-MachineTimeline {
                     # Add to each list by name. "$target = if (...) { $changes }"
                     # would unroll the list, and an empty one becomes $null.
                     if ($query.Type -eq 'Change') {
-                        foreach ($item in @(ConvertFrom-ChangeEvent -Record $record))  { if ($item) { $null = $changes.Add($item); $found++ } }
+                        foreach ($item in @(ConvertFrom-ChangeEvent -Record $record | Add-DriverVendor)) { if ($item) { $null = $changes.Add($item); $found++ } }
                     }
                     else {
                         foreach ($item in @(ConvertFrom-SymptomEvent -Record $record)) { if ($item) { $null = $symptoms.Add($item); $found++ } }

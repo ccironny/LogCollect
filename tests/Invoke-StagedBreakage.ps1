@@ -107,10 +107,13 @@ try {
     $open.Symptoms | Group-Object Key | ForEach-Object { Write-Host ('  {0,4}  {1}' -f $_.Count, $_.Group[0].Title) }
 
     $problems = @()
-    if ($result.Verdict -ne 'High')                          { $problems += ('expected high confidence, got {0}' -f $result.Verdict) }
-    if (-not $result.Suspects.Count)                         { $problems += 'no suspects at all' }
-    elseif ($result.Suspects[0].Change.Title -notlike 'Ledger*Demo*') { $problems += ('blamed {0}' -f $result.Suspects[0].Change.Title) }
-    if (-not @($result.Changes | Where-Object { $_.Title -eq $service }).Count) { $problems += 'the new service was not noticed' }
+    foreach ($attempt in @(@{ Name = 'without a hint'; Result = $open }, @{ Name = 'with -App'; Result = $result })) {
+        $top = @($attempt.Result.Suspects)[0]
+        if (-not $top) { $problems += ('{0}: no suspects at all' -f $attempt.Name); continue }
+        if ($attempt.Result.Verdict -ne 'High')   { $problems += ('{0}: expected high confidence, got {1}' -f $attempt.Name, $attempt.Result.Verdict) }
+        if ($top.Change.Title -ne 'Ledger Demo')  { $problems += ('{0}: blamed {1}' -f $attempt.Name, $top.Change.Title) }
+        elseif ($top.Change.Sources -notcontains 'Service install log') { $problems += ('{0}: the new service was not tied to its program' -f $attempt.Name) }
+    }
     $blocked = @($open.Timeline.Coverage | Where-Object { $_.Status -eq 'Unavailable' })
     if ($blocked.Count) { $problems += ('could not read: {0}' -f (($blocked | ForEach-Object { $_.Name }) -join ', ')) }
     if ($problems.Count) { throw ('Staged breakage failed: {0}' -f ($problems -join '; ')) }

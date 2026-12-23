@@ -18,7 +18,10 @@ $script:SuspectThreshold    = 25
 # user has not said.
 $script:SymptomWeight = @{
     BlueScreen = 10; HardwareError = 8; DiskError = 8; DisplayReset = 7; PowerLoss = 6
-    DeviceFailure = 4; AppCrash = 4; AppHang = 3; ServiceFailure = 1; UpdateFailure = 1
+    AppCrash = 4; AppHang = 3
+    # Windows logs these on healthy machines too, so they only win when there is
+    # nothing a person would have noticed.
+    DeviceFailure = 2; ServiceFailure = 1; UpdateFailure = 1
 }
 
 # Symptoms that share a cause when they start together: a failing graphics
@@ -65,6 +68,11 @@ function Merge-ChangeRecord {
 
         if ($match.Sources -notcontains $item.Source) { $match.Sources = @($match.Sources) + $item.Source }
         if ($item.DeviceClass -and $match.Classes -notcontains $item.DeviceClass) { $match.Classes = @($match.Classes) + $item.DeviceClass }
+        # The package record says what the driver is for. The service does not.
+        if ($match.Kind -eq 'KernelService' -and $item.Kind -eq 'Driver') {
+            $match.Kind  = 'Driver'
+            $match.Title = $item.Title
+        }
         if (-not $match.Version) { $match.Version = $item.Version }
         if (-not $match.Path)    { $match.Path    = $item.Path }
         if (-not $match.Vendor)  { $match.Vendor  = $item.Vendor }
@@ -84,12 +92,43 @@ function Merge-ChangeRecord {
     return @($merged | Sort-Object Time)
 }
 
+function Get-ChangeFolder {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Change)
+
+    if ($Change.Path -notmatch '^[A-Za-z]:\\.+') { return '' }
+    $folder = $Change.Path
+    if ($folder -match '\.(exe|ico|dll|sys)$') { $folder = $folder.Substring(0, $folder.LastIndexOf('\')) }
+    $folder = $folder.TrimEnd('\')
+    # Some installers register a shared folder. Everything would match that.
+    if ($folder -match '^[A-Za-z]:(\\(Windows|Program Files( \(x86\))?|ProgramData)(\\System32)?)?$') { return '' }
+    return $folder
+}
+
+function Test-PathInside {
+    [CmdletBinding()]
+    param([string]$Path, [string]$Folder)
+
+    if (-not $Path -or -not $Folder) { return $false }
+    return $Path.Trim('"').StartsWith($Folder + '\', [StringComparison]::OrdinalIgnoreCase)
+}
+
 function Test-SameChange {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$First, [Parameter(Mandatory)]$Second)
 
     $hours   = [math]::Abs(($Second.Time - $First.Time).TotalHours)
     $sameDay = $First.Time.Date -eq $Second.Time.Date
+
+    # A service or driver that lives in a program's own folder arrived with it.
+    if ($First.Kind -in @('AppInstalled', 'AppUpdated') -and $Second.Kind -in @('Service', 'KernelService') -and $sameDay) {
+        return (Test-PathInside -Path $Second.Path -Folder (Get-ChangeFolder -Change $First))
+    }
+
+    # A driver package and the service that runs it are logged separately.
+    if (($First.Kind -eq 'Driver' -and $Second.Kind -eq 'KernelService') -or ($First.Kind -eq 'KernelService' -and $Second.Kind -eq 'Driver')) {
+        return ($First.Vendor -and $hours -le 0.5 -and (Get-VendorKey $First.Vendor) -eq (Get-VendorKey $Second.Vendor))
+    }
 
     if ($First.Kind -in @('Driver', 'Firmware') -and $First.Kind -eq $Second.Kind) {
         if ((Get-VendorKey $First.Vendor) -ne (Get-VendorKey $Second.Vendor)) { return $false }
@@ -279,8 +318,7 @@ function Get-ChangeLink {
     $best = [pscustomobject]@{ Points = 0; Reason = '' }
     $classes = @(@($Change.Classes) + @($Change.DeviceClass) | Where-Object { $_ } | Select-Object -Unique)
     $isDriver = $Change.Kind -in @('Driver', 'Firmware', 'KernelService')
-    $folder  = if ($Change.Path -match '^[A-Za-z]:\\.+') { $Change.Path } else { '' }
-    if ($folder -match '\.(exe|ico|dll|sys)$') { $folder = $folder.Substring(0, $folder.LastIndexOf('\')) }
+    $folder  = Get-ChangeFolder -Change $Change
 
     foreach ($item in $Problem.Items) {
         $candidate = $null
@@ -302,9 +340,7 @@ function Get-ChangeLink {
 
         # The program that crashed is the program that changed.
         if (-not $candidate -and $item.App -and $Change.Kind -in @('AppInstalled', 'AppUpdated', 'StoreApp', 'Service')) {
-            $inFolder = $folder.Length -gt 6 -and $item.Path -and
-                $item.Path.StartsWith($folder.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
-            if ($inFolder -or (Test-NameMatch -FileName $item.App -ProductName $Change.Title)) {
+            if ((Test-PathInside -Path $item.Path -Folder $folder) -or (Test-NameMatch -FileName $item.App -ProductName $Change.Title)) {
                 $candidate = @(45, ('{0} is the program having the problem.' -f $item.App))
             }
             elseif ($item.Module -and (Test-NameMatch -FileName $item.Module -ProductName $Change.Title)) {
@@ -349,7 +385,7 @@ function Get-KindPoint {
     $hardware = @{ Firmware = 16; DeviceAdded = 10; Driver = 6; KernelService = 3; FeatureUpdate = 3; WindowsUpdate = 2 }
     $program  = @{ AppUpdated = 14; AppInstalled = 12; FeatureUpdate = 12; WindowsUpdate = 8; Service = 8
                    KernelService = 8; Driver = 6; AppRemoved = 8; StoreApp = 6; Firmware = 1; DeviceAdded = 1 }
-    $device   = @{ Driver = 20; Firmware = 14; FeatureUpdate = 14; WindowsUpdate = 12; DeviceAdded = 12
+    $device   = @{ Driver = 20; Firmware = 14; FeatureUpdate = 14; WindowsUpdate = 12; DeviceAdded = 10
                    KernelService = 8; Service = 4; AppInstalled = 4; AppUpdated = 4; AppRemoved = 6 }
     $unknown  = @{ Driver = 14; KernelService = 12; Firmware = 12; FeatureUpdate = 14; WindowsUpdate = 12; Service = 8
                    AppInstalled = 10; AppUpdated = 10; AppRemoved = 6; StoreApp = 3; DeviceAdded = 6 }
@@ -448,7 +484,7 @@ function Get-Suspect {
             $null = $reasons.Add(('It was put in place on {0}, but the first restart after it was on {1}, {2} before {3}.' -f
                 (Format-Moment $item.Time), (Format-Moment $restart), (Format-Lag $hours), $what))
         }
-        elseif ($hours -eq 0) { $null = $reasons.Add(('It happened on the day {0}.' -f $what)) }
+        elseif ($item.Time -gt $Problem.Start) { $null = $reasons.Add(('It happened on the day {0}.' -f $what)) }
         else                  { $null = $reasons.Add(('It happened {0} before {1}.' -f (Format-Lag $hours), $what)) }
 
         if ($isDay) { $null = $reasons.Add('Windows only recorded the date of this change, not the time.') }
