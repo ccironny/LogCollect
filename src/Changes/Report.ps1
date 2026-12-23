@@ -45,7 +45,8 @@ table{border-collapse:collapse;width:100%;font-size:.92rem}
 th{text-align:left;font-weight:600;color:var(--soft);border-bottom:1px solid var(--line);padding:.4rem .75rem .4rem 0}
 td{border-bottom:1px solid var(--line);padding:.45rem .75rem .45rem 0;vertical-align:top}
 td.when{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--soft)}
-td.what{overflow-wrap:anywhere;min-width:14rem}
+td.what{overflow-wrap:anywhere}
+@media (max-width:36rem){td.when{white-space:normal;min-width:5.5rem}}
 tr.fault td.what{color:var(--fault)}
 tr.start td{background:var(--mark)}
 details summary{cursor:pointer;color:var(--soft)}
@@ -131,7 +132,7 @@ function New-DiagnosisReport {
         foreach ($suspect in $Diagnosis.Suspects) {
             $change = $suspect.Change
             $about  = @($script:KindLabel[$change.Kind], (Format-Moment $change.Time -DayOnly:($change.Precision -eq 'Day')))
-            if ($change.Version) { $about += 'version ' + $change.Version }
+            if ($change.Version -and -not $change.Title.Contains($change.Version)) { $about += 'version ' + $change.Version }
             Add-Html '<section class="suspect"><header>'
             Add-Html ('<h3>{0}</h3><span class="level level-{1}">{1} confidence</span></header>' -f (ConvertTo-SafeHtml $change.Title), $suspect.Confidence)
             Add-Html ('<p class="meta">{0}</p><ul>' -f (ConvertTo-SafeHtml ($about -join ', ')))
@@ -147,7 +148,7 @@ function New-DiagnosisReport {
     $rows = @(
         $Diagnosis.Changes | Where-Object { $_.Kind -ne 'Definitions' } | ForEach-Object {
             [pscustomobject]@{ Time = $_.Time; DayOnly = $_.Precision -eq 'Day'; Fault = $false; Label = $script:KindLabel[$_.Kind]
-                               Text = (@($_.Title, $_.Version) | Where-Object { $_ }) -join ' '; Count = 1 }
+                               Text = $(if ($_.Version -and -not $_.Title.Contains($_.Version)) { '{0} {1}' -f $_.Title, $_.Version } else { $_.Title }); Count = 1 }
         }
         $Diagnosis.Symptoms | Where-Object { $_.Kind -notin @('ServiceFailure', 'UpdateFailure') } |
             Group-Object { '{0}|{1:yyyyMMdd}' -f $_.Key, $_.Time } | ForEach-Object {

@@ -93,6 +93,19 @@ try {
         Write-Host ('  {0,-55} {1,-12} {2,4}  {3}' -f $entry.Name, $entry.Status, $entry.Found, $entry.Note)
     }
 
+    # The driver log's format is undocumented in places, so compare what was
+    # parsed with a plain count of the same thing in the real file.
+    $raw = Get-Content -Path (Join-Path $env:SystemRoot 'INF\setupapi.dev*.log')
+    Write-Host ('Driver log: {0} lines. Sections by type:' -f $raw.Count)
+    $raw | Where-Object { $_ -match '^>>>\s+\[' } | ForEach-Object { ($_ -replace '^>>>\s+\[', '') -replace '\s+-\s.*$|\]\s*$', '' } |
+        Group-Object | Sort-Object Count -Descending | Select-Object -First 12 | ForEach-Object { Write-Host ('  {0,4}  {1}' -f $_.Count, $_.Name) }
+    $raw | Where-Object { $_ -match 'Provider:|Class GUID:|Driver Version:|already' } | Select-Object -First 8 | ForEach-Object { Write-Host ('  | {0}' -f $_) }
+    Write-Host 'Changes found:'
+    $open.Changes | Sort-Object Time -Descending | Select-Object -First 25 | ForEach-Object {
+        Write-Host ('  {0:yyyy-MM-dd HH:mm}  {1,-14} {2} {3}  [{4}]' -f $_.Time, $_.Kind, $_.Title, $_.Version, ($_.Sources -join ', ')) }
+    Write-Host 'Faults found:'
+    $open.Symptoms | Group-Object Key | ForEach-Object { Write-Host ('  {0,4}  {1}' -f $_.Count, $_.Group[0].Title) }
+
     $problems = @()
     if ($result.Verdict -ne 'High')                          { $problems += ('expected high confidence, got {0}' -f $result.Verdict) }
     if (-not $result.Suspects.Count)                         { $problems += 'no suspects at all' }
