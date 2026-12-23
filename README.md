@@ -151,20 +151,68 @@ If the script is blocked by execution policy:
 powershell -ExecutionPolicy Bypass -File .\Collect-Logs.ps1 -All
 ```
 
+## What changed?
+
+`Find-WhatChanged.ps1` is a **prototype** for the question every support call
+starts with. Run it after something has broken. Nothing has to be installed
+beforehand: it reads the history Windows already keeps, puts it in order, and
+names up to three changes that best explain the problem.
+
+```powershell
+# find the most serious recent fault and what came before it
+.\src\Find-WhatChanged.ps1 -Open
+
+# you know when it started, and want a copy to send to someone
+.\src\Find-WhatChanged.ps1 -When 2026-12-20 -Redact
+
+# one program keeps crashing
+.\src\Find-WhatChanged.ps1 -App photoshop
+```
+
+The result is one HTML page with the suspects, the evidence for each, what to
+try first, and everything else in date order. It is read only, uploads nothing
+and works without elevation.
+
+**How it decides.** Fixed rules, no AI. Each change is scored on whether the
+crash itself points at it, how soon before the problem it took effect, and
+whether that kind of change can cause that kind of problem. An update that sat
+waiting for a restart is timed from the restart. Timing alone never earns high
+confidence.
+
+**What it cannot see.** Windows keeps no dated record of changed settings, or of
+programs that update themselves without an installer. Event logs also roll over,
+so the page says how far back each one reaches. It does not open crash dumps, so
+a blue screen with a general-purpose code is matched on timing only.
+
+**How far to trust it.** The ranking is tested on ten invented breakages, and CI
+breaks one real Windows machine and checks the answer. It has not been measured
+on real faults. Treat its suggestions as leads.
+
+`-SaveTimeline file.json` keeps the raw timeline and `-FromTimeline file.json`
+analyses it again, which is how to build up real cases to test the rules on.
+
 ## Repository layout
 
 ```
 src/
   Collect-Logs.ps1        entry point: parameters, collector registry, run loop
+  Find-WhatChanged.ps1    entry point for "what changed?"
   Lib/
     Common.ps1            context, logging, resilient copy, size budget, manifest
     Redaction.ps1         rule set and the scrubbing pass
     Archive.ps1           manifest.json, SUMMARY.txt, zip creation
   Collectors/             one file per collector
+  Changes/
+    Records.ps1           turns Windows records into changes and symptoms
+    Sources.ps1           reads the logs, saves and loads timelines
+    Ranking.ps1           picks the problem and scores the suspects
+    Report.ps1            the HTML page and console summary
 tools/
-  Build-Standalone.ps1    inlines everything into dist/Collect-Logs.ps1
+  Build-Standalone.ps1    inlines each command into a single file in dist/
 tests/
   Invoke-Tests.ps1        the test suite
+  WhatChanged.Tests.ps1   its Find-WhatChanged half
+  Invoke-StagedBreakage.ps1  breaks a CI machine on purpose, then diagnoses it
 docs/
   DATA-HANDLING.md        exactly what does and does not end up in a bundle
 ```
@@ -178,15 +226,16 @@ Adding a collector means dropping a `Invoke-<Name>Collector` function into
 pwsh -File tests/Invoke-Tests.ps1
 ```
 
-70 checks, no test framework to install — LogCollect gets run on locked-down
+111 checks, no test framework to install — LogCollect gets run on locked-down
 machines, and the tests should run in the same places the tool does. They cover
 redaction rules, JSON subsetting, the extension inventory, Firefox preference
 filtering, the size budget, archive creation, and an end-to-end browser
 collection against a fixture that asserts no credential marker reaches the
 bundle.
 
-CI runs them on Windows and Linux, plus PSScriptAnalyzer, and verifies the
-standalone bundle builds and parses.
+CI runs them on Linux and on Windows under both PowerShell 7 and Windows
+PowerShell 5.1, plus PSScriptAnalyzer, and verifies the standalone bundles
+build and parse.
 
 ## Handling the output
 

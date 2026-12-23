@@ -19,7 +19,8 @@ reviewing this tool before letting it run on a fleet, this is the page to read.
 
 ## Always collected (per selected collector)
 
-Machine configuration and operational state: OS build, hardware, drivers,
+Machine configuration and operational state: OS build, hardware, drivers and
+their install history,
 installed software, services, scheduled tasks, network configuration, event
 logs, error reports. This is ordinary diagnostic data, but it is still a
 detailed description of one machine and the person using it — user names, file
@@ -105,6 +106,17 @@ match unrelated text everywhere.
 32 MB are skipped and recorded. It cannot recognise a secret that does not look
 like one. Use it to reduce obvious identifiers in a bundle headed to a vendor,
 not as a sanitisation guarantee.
+
+## Find-WhatChanged
+
+`Find-WhatChanged.ps1` writes one HTML page, plus a JSON timeline if
+`-SaveTimeline` is given. Both name programs, drivers, updates, services, crash
+records and file paths on the machine. It reads event logs, update history, the
+driver install log and the installed programs list. It never opens documents,
+browser data or crash dumps, and sends nothing anywhere.
+
+`-Redact` applies the rules above to every value before the analysis runs, so
+the page and the saved timeline are both scrubbed. The same limits apply.
 
 ## Size limits
 
