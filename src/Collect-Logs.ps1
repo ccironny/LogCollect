@@ -343,6 +343,11 @@ foreach ($collector in $selected) {
         -Message ('{0}: {1}, {2} file(s) in {3:N1}s' -f $collector.Name, $status, $files, $elapsed)
 }
 
+# Several of the Windows commands above return a non-zero code in normal use:
+# query.exe does whenever it lists a user. Left alone, the last one becomes this
+# script's own exit code and a good run looks like a failure to the caller.
+$global:LASTEXITCODE = 0
+
 # ---------------------------------------------------------------------------
 # Redact, describe, package
 # ---------------------------------------------------------------------------
